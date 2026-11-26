@@ -1381,3 +1381,42 @@ fn drop_of_reserving_acquire_after_store_is_a_separate_step() {
         None,
     );
 }
+
+/// Regression test: Shuttle must be able to schedule another task between a task's previous
+/// operation and a later poll of its `Acquire`, when the task polls the `Acquire` again without
+/// having blocked.
+///
+/// The test program wrongly assumes that once it sees `ready`, the `Acquire` has been polled again
+/// and has taken the released permit, so that no permit is available. That fails when the other
+/// task runs between the store and the second poll. Shuttle only explores this if the second poll takes
+/// a scheduling point first.
+#[test]
+#[should_panic(expected = "acquire not polled again yet")]
+fn repoll_of_acquire_after_store_is_a_separate_step() {
+    check_dfs(
+        || {
+            let sem = Arc::new(BatchSemaphore::new(1, Fairness::Unfair));
+            let ready = Arc::new(shuttle::sync::atomic::AtomicBool::new(false));
+            sem.try_acquire(1).unwrap();
+            let other = {
+                let sem = sem.clone();
+                let ready = ready.clone();
+                thread::spawn(move || {
+                    let seen = ready.load(Ordering::SeqCst);
+                    (seen, sem.available_permits())
+                })
+            };
+            future::block_on(async {
+                let mut acquire = Box::pin(sem.acquire(1));
+                assert!(futures::poll!(acquire.as_mut()).is_pending());
+                sem.release(1);
+                ready.store(true, Ordering::SeqCst);
+                let _ = futures::poll!(acquire.as_mut());
+            });
+            let (seen, available) = other.join().unwrap();
+            // BUG (in this test program): assumes that once `ready` is set, the acquire has the permit.
+            assert!(!seen || available == 0, "acquire not polled again yet");
+        },
+        None,
+    );
+}

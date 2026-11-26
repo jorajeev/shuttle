@@ -488,13 +488,27 @@ pub fn switch_if_not_stopping() {
     }
 }
 
+/// Like `switch`, for a loop that polls a future, after a poll returned `Pending`. The next poll
+/// in the step that begins here can skip its scheduling point (see
+/// `ExecutionState::take_step_after_pending`).
+#[track_caller]
+pub(crate) fn switch_after_pending() {
+    switch();
+    ExecutionState::with(|state| state.start_step_after_pending());
+}
+
 /// Like `switch`, for the loop that polls a future task's future (see `Task::from_future`), between
 /// two polls. Returns true if execution teardown cancelled the task while it was switched out (see
 /// `Continuation::cancel`), in which case the loop drops the future instead of polling it again.
+/// Otherwise, as with `switch_after_pending`, the next poll can skip its scheduling point.
 pub(crate) fn switch_between_polls() -> bool {
     crate::annotations::record_tick();
     trace!("switch between polls");
-    ExecutionState::maybe_yield() && suspend() == ContinuationInput::Cancel
+    let cancelled = ExecutionState::maybe_yield() && suspend() == ContinuationInput::Cancel;
+    if !cancelled {
+        ExecutionState::with(|state| state.start_step_after_pending());
+    }
+    cancelled
 }
 
 /// Suspend the current task's continuation, and return what it is resumed with.

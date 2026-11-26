@@ -1487,3 +1487,42 @@ fn last_sender_dropped_during_caught_panic_disconnects() {
         None,
     );
 }
+
+/// Regression test: Shuttle must be able to schedule another task between a task's previous
+/// operation and a later `poll_recv` on an empty channel, when the task calls `poll_recv` again
+/// without having blocked.
+///
+/// The test program wrongly assumes that a message received by the second `poll_recv` was sent
+/// before `ready` was stored. That fails when the sender runs between the store and the second
+/// `poll_recv`, which Shuttle only explores if the second `poll_recv` takes a scheduling point first.
+#[test]
+#[should_panic(expected = "sent after ready")]
+fn second_poll_recv_after_store_is_a_separate_step() {
+    check_dfs(
+        || {
+            let ready = Arc::new(shuttle::sync::atomic::AtomicBool::new(false));
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let sender = {
+                let ready = ready.clone();
+                shuttle::thread::spawn(move || {
+                    tx.send(ready.load(Ordering::SeqCst)).unwrap();
+                })
+            };
+            future::block_on(async {
+                if let Poll::Ready(seen) = futures::poll!(std::future::poll_fn(|cx| rx.poll_recv(cx))) {
+                    assert_eq!(seen, Some(false));
+                    return;
+                }
+                ready.store(true, Ordering::SeqCst);
+                if let Poll::Ready(seen) = futures::poll!(std::future::poll_fn(|cx| rx.poll_recv(cx))) {
+                    // BUG (in this test program): assumes the message was sent before the store.
+                    assert_eq!(seen, Some(false), "sent after ready");
+                    return;
+                }
+                rx.recv().await.unwrap();
+            });
+            sender.join().unwrap();
+        },
+        None,
+    );
+}

@@ -355,6 +355,11 @@ pub struct Task {
     // The id that the next `block_on` inside a poll of this task gets.
     next_nested_poll: NestedPollId,
 
+    // The step that began at the scheduling point the task's poll loop took after a poll returned
+    // `Pending`, until a poll in that step skips its own scheduling point (see
+    // `ExecutionState::take_step_after_pending`).
+    pub(crate) step_after_pending: Option<usize>,
+
     name: Option<String>,
 
     local_storage: StorageMap,
@@ -433,6 +438,7 @@ impl Task {
             polling: false,
             nested_polls: Vec::new(),
             next_nested_poll: NestedPollId(0),
+            step_after_pending: None,
             detached: false,
             park_state: ParkState::default(),
             name,

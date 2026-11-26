@@ -1300,7 +1300,15 @@ impl Future for Acquire<'_> {
         // Thus we apply the double-yield optimization for *unfair* semaphores only
         let blocking_is_not_commutative = self.semaphore.fairness == Fairness::StrictlyFair;
 
-        if self.never_polled && (will_succeed || blocking_is_not_commutative) {
+        // A later poll follows one that returned `Pending`. Unless the permits were granted to this
+        // acquire in the meantime, it takes a scheduling point too, except right after the poll loop's
+        // scheduling point for that `Pending`.
+        let needs_switch = if self.never_polled {
+            will_succeed || blocking_is_not_commutative
+        } else {
+            !self.has_permits() && !ExecutionState::take_step_after_pending()
+        };
+        if needs_switch {
             thread::switch();
         }
         self.never_polled = false;

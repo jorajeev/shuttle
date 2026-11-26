@@ -2039,6 +2039,29 @@ impl ExecutionState {
         Self::with(|state| state.context_switches)
     }
 
+    /// Record that the current step of the current task began at the scheduling point that its poll
+    /// loop took after a poll returned `Pending` (see `thread::switch_after_pending`).
+    pub(crate) fn start_step_after_pending(&mut self) {
+        let step = self.context_switches;
+        self.current_mut().step_after_pending = Some(step);
+    }
+
+    /// Whether a poll that follows one that returned `Pending` can skip its scheduling point. That
+    /// is the case if the current step began at the scheduling point that the task's poll loop took
+    /// after a `Pending` (see `thread::switch_after_pending`), and no other poll in the step has
+    /// skipped its scheduling point. So this returns true at most once per step.
+    pub(crate) fn take_step_after_pending() -> bool {
+        Self::with(|state| {
+            let step = state.context_switches;
+            let task = state.current_mut();
+            let take = task.step_after_pending == Some(step);
+            if take {
+                task.step_after_pending = None;
+            }
+            take
+        })
+    }
+
     #[track_caller]
     pub fn new_resource_signature(resource_type: ResourceType) -> ResourceSignature {
         ExecutionState::with(|s| s.current_mut().signature.new_resource(resource_type))

@@ -30,7 +30,7 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         ExecutionState::with(|state| state.current_mut().end_poll_in(poll_loop, pending));
         match polled {
             Poll::Ready(result) => break result,
-            Poll::Pending => thread::switch(),
+            Poll::Pending => thread::switch_after_pending(),
         }
     }
 }
